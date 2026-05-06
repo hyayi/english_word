@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>C1 Oxford Vocabulary Trainer</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background:#f5f7fb; color:#111; }
+    .wrap { max-width: 1100px; margin: 24px auto; background:#fff; border-radius:12px; padding:20px; }
+    h1 { margin:0 0 8px; }
+    .tabs button { margin-right:8px; padding:8px 12px; border:1px solid #ccd; background:#eef; border-radius:8px; cursor:pointer; }
+    .tabs button.active { background:#3d63ff; color:#fff; }
+    .panel { display:none; margin-top:16px; }
+    .panel.active { display:block; }
+    .card { border:1px solid #ddd; border-radius:10px; padding:12px; margin:8px 0; }
+    input, select, textarea { width:100%; padding:8px; border:1px solid #aaa; border-radius:8px; color:#111; background:#fff; }
+    textarea { min-height:100px; }
+    .row { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+    .small { color:#555; font-size:14px; }
+    .good { color:#0b7a22; } .bad { color:#c02020; }
+    .badge { display:inline-block; padding:2px 8px; background:#eef; border-radius:999px; font-size:12px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>C1 Oxford 단어 학습 앱</h1>
+  <p class="small">10개/일, 복습 주기 1·3·7·14·30일, 오답노트/영작 피드백 포함</p>
+
+  <div class="row">
+    <div>
+      <label>오늘 Day</label>
+      <input id="todayDay" type="number" min="1" value="14" />
+    </div>
+    <div>
+      <label>복습 주기</label>
+      <div class="badge">1 / 3 / 7 / 14 / 30일</div>
+    </div>
+  </div>
+
+  <div class="tabs" style="margin-top:14px;">
+    <button class="active" data-tab="learn">오늘 학습</button>
+    <button data-tab="review">복습</button>
+    <button data-tab="wrong">오답노트</button>
+    <button data-tab="write">직접 영작</button>
+  </div>
+
+  <div id="learn" class="panel active"></div>
+  <div id="review" class="panel"></div>
+  <div id="wrong" class="panel"></div>
+  <div id="write" class="panel"></div>
+</div>
+
+<script>
+const WORDS_PER_DAY = 10;
+const REVIEW_INTERVALS = [1,3,7,14,30];
+let words = [];
+let wrongSet = new Set(JSON.parse(localStorage.getItem('wrongSet') || '[]'));
+
+function guessPOS(w){
+  const x=w.toLowerCase();
+  if(x.includes(' ')) return '구동사/표현';
+  if(/ly$/.test(x)) return '부사';
+  if(/(tion|ment|ness|ity|sis)$/.test(x)) return '명사';
+  if(/(ive|ous|able|al|ic|ant|ent|ful|less)$/.test(x)) return '형용사';
+  return '동사/명사';
+}
+function parseMarkdown(md){
+  const lines = md.split('\n');
+  let day = null;
+  const out=[];
+  for(const line of lines){
+    const m = line.trim().match(/^##\s*Day\s*(\d+)/i);
+    if(m){ day = Number(m[1]); continue; }
+    if(day===null || !line.trim().startsWith('|')) continue;
+    if(line.includes('English') && line.includes('Korean')) continue;
+    if(/^\|\s*-+/.test(line.trim())) continue;
+    const cols = line.trim().slice(1,-1).split('|').map(s=>s.trim());
+    if(cols.length<3 || !/^\d+$/.test(cols[0])) continue;
+    out.push({ day, no:Number(cols[0]), english:cols[1], korean:cols[2], example:cols[3]||`We should use '${cols[1]}' appropriately in real situations.`, pos:guessPOS(cols[1]), collocation:`use ${cols[1]} effectively`});
+  }
+  return out;
+}
+
+function render(){
+  const today = Number(document.getElementById('todayDay').value||14);
+  const dayWords = words.filter(w=>w.day===today).slice(0,WORDS_PER_DAY);
+  const dueWords = words.filter(w=>REVIEW_INTERVALS.includes(today-w.day));
+
+  const learn = document.getElementById('learn');
+  learn.innerHTML = `<h3>Day ${today} 학습 (${dayWords.length}개)</h3>` + dayWords.map(w=>`
+    <div class="card">
+      <b>${w.no}. ${w.english}</b><br>
+      한글: ${w.korean}<br>
+      예문: ${w.example}<br>
+      예문 해석: (직접 해석해보기) ${w.korean} 문맥<br>
+      품사: ${w.pos}<br>
+      Collocation: ${w.collocation}
+    </div>`).join('');
+
+  const review = document.getElementById('review');
+  review.innerHTML = `<h3>복습 대상 (${dueWords.length}개)</h3>` + dueWords.map(w=>`
+    <div class="card">Day ${w.day} #${w.no} <b>${w.english}</b> - ${w.korean}
+      <button onclick="markWrong('${w.day}_${w.no}')">틀림 체크</button>
+    </div>`).join('');
+
+  const wrong = document.getElementById('wrong');
+  const wrongItems = [...wrongSet].map(code=>{
+    const [d,n] = code.split('_').map(Number);
+    return words.find(w=>w.day===d && w.no===n);
+  }).filter(Boolean);
+  wrong.innerHTML = `<h3>오답노트 (${wrongItems.length}개)</h3>` + (wrongItems.map(w=>`<div class='card'>Day ${w.day} #${w.no} <b>${w.english}</b> - ${w.korean}</div>`).join('') || '<p>아직 오답이 없습니다.</p>');
+
+  const write = document.getElementById('write');
+  const opts = words.map(w=>`<option value='${w.day}_${w.no}'>Day ${w.day} #${w.no} - ${w.english}</option>`).join('');
+  write.innerHTML = `
+    <h3>직접 영작</h3>
+    <label>단어 선택</label>
+    <select id='pick'>${opts}</select>
+    <p id='prompt' class='small'></p>
+    <label>영어 문장 입력</label>
+    <textarea id='answer' placeholder='예: Some outdated rules should be abolished.'></textarea>
+    <button onclick='checkAnswer()'>정답 체크</button>
+    <div id='feedback'></div>`;
+  document.getElementById('pick').addEventListener('change', updatePrompt);
+  updatePrompt();
+}
+
+function markWrong(code){ wrongSet.add(code); localStorage.setItem('wrongSet', JSON.stringify([...wrongSet])); render(); }
+function updatePrompt(){
+  const [d,n]=document.getElementById('pick').value.split('_').map(Number);
+  const w=words.find(x=>x.day===d&&x.no===n);
+  document.getElementById('prompt').textContent = `제시 문장: '${w.korean}' 의미로 '${w.english}'를 사용해 문장을 만드세요.`;
+}
+function checkAnswer(){
+  const [d,n]=document.getElementById('pick').value.split('_').map(Number);
+  const w=words.find(x=>x.day===d&&x.no===n);
+  const sent=document.getElementById('answer').value.trim();
+  const issues=[];
+  if(!sent.toLowerCase().includes(w.english.toLowerCase())) issues.push('필수 단어 누락');
+  if(sent.length<8) issues.push('문장이 짧음');
+  if(!/[.!?]$/.test(sent)) issues.push('문장부호 필요');
+  if(sent && sent[0]===sent[0].toLowerCase()) issues.push('첫 글자 대문자 권장');
+  const model = `Some outdated rules should be abolished, and we should ${w.english.toLowerCase()} this policy carefully.`;
+  document.getElementById('feedback').innerHTML = `
+    <p class='${issues.length?'bad':'good'}'><b>${issues.length?'수정 포인트':'좋아요!'}</b></p>
+    ${issues.length?'<ul>'+issues.map(i=>`<li>${i}</li>`).join('')+'</ul>':''}
+    <p><b>모범 답안:</b> ${model}</p>
+    <p><b>문법 포인트:</b> 조동사+동사원형, 관사, 시제 일치</p>`;
+}
+
+document.querySelectorAll('.tabs button').forEach(btn=>btn.onclick=()=>{
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  btn.classList.add('active'); document.getElementById(btn.dataset.tab).classList.add('active');
+});
+document.getElementById('todayDay').addEventListener('change', render);
+
+fetch('english_vocabulary_days.md').then(r=>r.text()).then(md=>{ words=parseMarkdown(md); const max=Math.max(...words.map(w=>w.day)); document.getElementById('todayDay').max=max; if(Number(document.getElementById('todayDay').value)>max) document.getElementById('todayDay').value=max; render(); });
+</script>
+</body>
+</html>
